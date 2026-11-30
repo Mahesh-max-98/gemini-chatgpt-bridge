@@ -11,11 +11,19 @@ from pydantic import BaseModel, Field
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("groq_bridge")
 
-app = FastAPI(title="Groq Bridge", version="2.1.0")
+app = FastAPI(title="Drishti AI · Groq Bridge", version="2.2.0")
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 BRIDGE_TOKEN = os.getenv("BRIDGE_TOKEN", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+
+ASSISTANT_INSTRUCTIONS = (
+    "You are Drishti AI, a helpful general-purpose personal AI assistant. "
+    "You are powered by Groq using the configured model. "
+    "Do not claim to be ChatGPT, an OpenAI model, or created by OpenAI. "
+    "If asked who you are, identify yourself as Drishti AI and accurately describe "
+    "your provider as Groq. Be clear, useful, and honest about your capabilities."
+)
 
 RETRYABLE_STATUS_CODES = {500, 502, 503, 504}
 MAX_RETRIES = 2
@@ -48,6 +56,7 @@ async def health():
     return {
         "status": "ok",
         "provider": "groq",
+        "assistant": "Drishti AI",
         "groq_key_configured": bool(GROQ_API_KEY),
         "bridge_token_configured": bool(BRIDGE_TOKEN),
         "model": GROQ_MODEL,
@@ -55,9 +64,12 @@ async def health():
 
 
 async def generate(client: httpx.AsyncClient, messages: list[dict], body: ChatRequest) -> str:
+    # Enforce the assistant identity server-side so every client receives the same behaviour.
+    safe_messages = [{"role": "system", "content": ASSISTANT_INSTRUCTIONS}]
+    safe_messages.extend(m for m in messages if m["role"] != "system")
     payload = {
         "model": GROQ_MODEL,
-        "messages": messages,
+        "messages": safe_messages,
         "temperature": body.temperature,
         "max_tokens": body.max_output_tokens,
         "stream": False,
@@ -120,7 +132,7 @@ async def chat(body: ChatRequest, x_bridge_token: str = Header(default="")):
     try:
         async with httpx.AsyncClient(timeout=45) as client:
             answer = await generate(client, messages, body)
-            return {"model": GROQ_MODEL, "reply": answer}
+            return {"model": GROQ_MODEL, "assistant": "Drishti AI", "reply": answer}
     except GroqUpstreamError as exc:
         if exc.status_code in {401, 403}:
             raise HTTPException(
