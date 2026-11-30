@@ -5,12 +5,13 @@ from typing import Literal
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("groq_bridge")
 
-app = FastAPI(title="Groq Bridge", version="2.0.0")
+app = FastAPI(title="Groq Bridge", version="2.1.0")
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 BRIDGE_TOKEN = os.getenv("BRIDGE_TOKEN", "")
@@ -39,7 +40,7 @@ class GroqUpstreamError(Exception):
 
 @app.get("/")
 async def root():
-    return {"service": "Groq Bridge", "status": "ok"}
+    return FileResponse("index.html", media_type="text/html")
 
 
 @app.get("/health")
@@ -90,7 +91,6 @@ async def generate(client: httpx.AsyncClient, messages: list[dict], body: ChatRe
             raise GroqUpstreamError(response.status_code)
 
         if response.status_code >= 400:
-            # Never log provider response bodies, credentials, or request headers.
             logger.error("Groq request returned HTTP %s.", response.status_code)
             raise GroqUpstreamError(response.status_code)
 
@@ -122,7 +122,7 @@ async def chat(body: ChatRequest, x_bridge_token: str = Header(default="")):
             answer = await generate(client, messages, body)
             return {"model": GROQ_MODEL, "reply": answer}
     except GroqUpstreamError as exc:
-        if exc.status_code == 401 or exc.status_code == 403:
+        if exc.status_code in {401, 403}:
             raise HTTPException(
                 status_code=502,
                 detail="Groq rejected the configured API credentials or model access.",
@@ -142,10 +142,7 @@ async def chat(body: ChatRequest, x_bridge_token: str = Header(default="")):
                 status_code=503,
                 detail="Groq is temporarily unavailable. Please retry later.",
             )
-        raise HTTPException(
-            status_code=502,
-            detail="Groq could not complete the request.",
-        )
+        raise HTTPException(status_code=502, detail="Groq could not complete the request.")
     except httpx.TimeoutException:
         logger.warning("Timed out while contacting Groq.")
         raise HTTPException(status_code=504, detail="Groq request timed out.")
