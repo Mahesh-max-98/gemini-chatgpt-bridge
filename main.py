@@ -13,7 +13,7 @@ app = FastAPI(title="Gemini Bridge", version="1.0.1")
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 BRIDGE_TOKEN = os.getenv("BRIDGE_TOKEN", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 
 
 class Message(BaseModel):
@@ -76,24 +76,27 @@ async def chat(body: ChatRequest, x_bridge_token: str = Header(default="")):
         async with httpx.AsyncClient(timeout=45) as client:
             response = await client.post(
                 url,
-                params={"key": GEMINI_API_KEY},
+                headers={"x-goog-api-key": GEMINI_API_KEY},
                 json=payload,
             )
 
         if response.status_code == 429:
-            logger.warning("Gemini API quota/rate limit response: %s", response.text[:1000])
+            logger.warning("Gemini API rate or quota limit reached (HTTP 429).")
             raise HTTPException(status_code=429, detail="Gemini rate or quota limit reached.")
 
-        if response.status_code >= 400:
-            # Log Google's diagnostic response, but never log the API key or bridge token.
-            logger.error(
-                "Gemini API returned HTTP %s: %s",
-                response.status_code,
-                response.text[:1000],
+        if response.status_code == 503:
+            logger.warning("Gemini model is temporarily unavailable (HTTP 503).")
+            raise HTTPException(
+                status_code=503,
+                detail="Gemini is temporarily busy. Please retry in a little while.",
             )
+
+        if response.status_code >= 400:
+            # Never log upstream response bodies or request URLs; they may contain sensitive data.
+            logger.error("Gemini API returned HTTP %s.", response.status_code)
             raise HTTPException(
                 status_code=502,
-                detail="Gemini API rejected the request. Check Render logs for the upstream error details.",
+                detail="Gemini API rejected the request. Check the model name and API access in Google AI Studio.",
             )
 
         data = response.json()
